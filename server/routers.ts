@@ -3,7 +3,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import { z } from "zod";
-import { TRPCError } from "@trpc/server";
+import { randomUUID } from "node:crypto";
 import {
   createFaceHotComment,
   createFaceHotPost,
@@ -22,20 +22,8 @@ import {
   updateFaceHotProfile,
   updateFaceHotPost,
   getFaceHotGuestProfile,
-  createFaceHotGuestProfile,
   saveFaceHotGuestProfile,
-  verifyFaceHotGuestProfile,
-  getFaceHotPostOwner,
-  listFaceHotUsers,
-  recordFaceHotVideoPlay,
 } from "./db";
-
-async function authorizePostOwner(user: { openId: string } | null, authorKey: string, recoveryCode?: string) {
-  if (user?.openId === authorKey) return;
-  if (user) throw new TRPCError({ code: "FORBIDDEN", message: "No puedes modificar publicaciones de otra cuenta." });
-  if (recoveryCode && await verifyFaceHotGuestProfile(authorKey, recoveryCode)) return;
-  throw new TRPCError({ code: "UNAUTHORIZED", message: "Se requiere el código de recuperación del perfil visitante." });
-}
 
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -54,53 +42,33 @@ export const appRouter = router({
     list: publicProcedure.query(async () => listFaceHotPosts()),
     searchPosts: publicProcedure.input(z.object({ query: z.string().max(120) })).query(({ input }) => searchFaceHotPosts(input.query)),
     profile: publicProcedure.input(z.object({ openId: z.string().min(1).max(64) })).query(({ input }) => getFaceHotProfile(input.openId)),
-    guestProfile: publicProcedure.input(z.object({ recoveryCode: z.string().min(1).max(128) })).query(({ input }) => getFaceHotGuestProfile(input.recoveryCode)),
-    createGuestProfile: publicProcedure.input(z.object({ profileName: z.string().min(1).max(120), avatarUrl: z.string().max(5_000_000).optional(), location: z.string().max(120).optional() })).mutation(({ ctx, input }) => createFaceHotGuestProfile(input.profileName, input.avatarUrl, input.location, ctx.countryCode)),
-    updateGuestProfile: publicProcedure.input(z.object({ accessToken: z.string().min(1).max(128), recoveryCode: z.string().min(1).max(128), profileName: z.string().min(1).max(120), avatarUrl: z.string().max(5_000_000).optional(), location: z.string().max(120).optional() })).mutation(({ ctx, input }) => saveFaceHotGuestProfile(input.accessToken, input.recoveryCode, input.profileName, input.avatarUrl, input.location, ctx.countryCode)),
-    viewers: publicProcedure.input(z.object({ postId: z.string().min(1).max(64), authorKey: z.string().min(1).max(64), recoveryCode: z.string().max(128).optional() })).query(async ({ ctx, input }) => {
-      const ownerKey = await getFaceHotPostOwner(input.postId);
-      if (!ownerKey) throw new TRPCError({ code: "NOT_FOUND", message: "Publicación no encontrada." });
-      if (ownerKey !== input.authorKey) throw new TRPCError({ code: "FORBIDDEN", message: "Solo quien publicó puede ver quién vio esta publicación." });
-      await authorizePostOwner(ctx.user, ownerKey, input.recoveryCode);
-      return listFaceHotViewers(input.postId);
-    }),
+    guestProfile: publicProcedure.input(z.object({ accessToken: z.string().min(1).max(128) })).query(({ input }) => getFaceHotGuestProfile(input.accessToken)),
+    saveGuestProfile: publicProcedure.input(z.object({ accessToken: z.string().max(128).optional(), profileName: z.string().min(1).max(120), avatarUrl: z.string().max(5_000_000).optional() })).mutation(({ input }) => saveFaceHotGuestProfile(input.accessToken ?? randomUUID(), input.profileName, input.avatarUrl)),
+    viewers: publicProcedure.input(z.object({ postId: z.string().min(1).max(64) })).query(({ input }) => listFaceHotViewers(input.postId)),
     recordView: publicProcedure.input(z.object({ postId: z.string().min(1).max(64), viewerKey: z.string().min(1).max(128) })).mutation(({ ctx, input }) => recordFaceHotView(input.postId, input.viewerKey, ctx.user?.openId)),
-    recordVideoPlay: publicProcedure.input(z.object({ postId: z.string().min(1).max(64) })).mutation(({ input }) => recordFaceHotVideoPlay(input.postId)),
     createPost: publicProcedure.input(z.object({
       id: z.string().min(1).max(64),
       authorKey: z.string().min(1).max(64),
       authorName: z.string().min(1).max(120),
-      recoveryCode: z.string().max(128).optional(),
       text: z.string().max(10000),
       mediaType: z.enum(["image", "video"]).optional(),
       mediaUrl: z.string().max(50_000_000).optional(),
-    })).mutation(async ({ ctx, input }) => {
-      await authorizePostOwner(ctx.user, input.authorKey, input.recoveryCode);
-      const profile = !ctx.user ? await verifyFaceHotGuestProfile(input.authorKey, input.recoveryCode!) : null;
-      const { recoveryCode: _recoveryCode, ...postInput } = input;
-      await createFaceHotPost({
-        ...postInput,
-        authorName: profile?.profileName ?? ctx.user?.profileName ?? ctx.user?.name ?? input.authorName,
-        text: input.text.trim(),
-      });
+    })).mutation(async ({ input }) => {
+      await createFaceHotPost({ ...input, text: input.text.trim() });
       return { success: true } as const;
     }),
     updatePost: publicProcedure.input(z.object({
       postId: z.string().min(1).max(64),
       authorKey: z.string().min(1).max(64),
-      recoveryCode: z.string().max(128).optional(),
       text: z.string().max(10000),
-    })).mutation(async ({ ctx, input }) => {
-      await authorizePostOwner(ctx.user, input.authorKey, input.recoveryCode);
+    })).mutation(async ({ input }) => {
       await updateFaceHotPost(input.postId, input.authorKey, input.text.trim());
       return { success: true } as const;
     }),
     deletePost: publicProcedure.input(z.object({
       postId: z.string().min(1).max(64),
       authorKey: z.string().min(1).max(64),
-      recoveryCode: z.string().max(128).optional(),
-    })).mutation(async ({ ctx, input }) => {
-      await authorizePostOwner(ctx.user, input.authorKey, input.recoveryCode);
+    })).mutation(async ({ input }) => {
       await deleteFaceHotPost(input.postId, input.authorKey);
       return { success: true } as const;
     }),
@@ -121,7 +89,6 @@ export const appRouter = router({
     searchUsers: protectedProcedure.input(z.object({
       query: z.string().max(120),
     })).query(({ ctx, input }) => searchFaceHotUsers(ctx.user.openId, input.query)),
-    listUsers: protectedProcedure.query(({ ctx }) => listFaceHotUsers(ctx.user.openId)),
     conversations: protectedProcedure.query(({ ctx }) => listFaceHotConversationUsers(ctx.user.openId)),
     messages: protectedProcedure.input(z.object({
       otherOpenId: z.string().min(1).max(64),

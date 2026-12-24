@@ -1,5 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, asc, desc, eq, inArray, like, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2";
 import { comments, InsertComment, InsertMessage, InsertPost, messages, posts, postLikes, postViews, InsertUser, users, guestProfiles } from "../drizzle/schema";
@@ -87,99 +86,21 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   }
 }
 
-function hashRecoveryCode(recoveryCode: string) {
-  return createHash("sha256").update(recoveryCode).digest("hex");
-}
-
-export async function createFaceHotGuestProfile(profileName: string, avatarUrl?: string, location?: string, countryCode?: string | null) {
+export async function getFaceHotGuestProfile(accessToken: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const accessToken = randomUUID();
-  const recoveryCode = randomBytes(24).toString("base64url");
-  const normalizedName = profileName.trim().slice(0, 120);
-  const normalizedAvatar = avatarUrl ?? null;
-  const normalizedLocation = location?.trim().slice(0, 120) || null;
-  await db.insert(guestProfiles).values({
-    accessToken,
-    recoveryCodeHash: hashRecoveryCode(recoveryCode),
-    profileName: normalizedName,
-    avatarUrl: normalizedAvatar,
-    location: normalizedLocation,
-    countryCode: countryCode ?? null,
-  });
-  return { accessToken, recoveryCode, profileName: normalizedName, avatarUrl: normalizedAvatar, location: normalizedLocation, countryCode: countryCode ?? null };
-}
-
-export async function getFaceHotGuestProfile(recoveryCode: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const columns = {
-    accessToken: guestProfiles.accessToken,
-    profileName: guestProfiles.profileName,
-    avatarUrl: guestProfiles.avatarUrl,
-    location: guestProfiles.location,
-    countryCode: guestProfiles.countryCode,
-  };
-  const recovered = await db.select(columns).from(guestProfiles)
-    .where(eq(guestProfiles.recoveryCodeHash, hashRecoveryCode(recoveryCode))).limit(1);
-  if (recovered[0]) return recovered[0];
-
-  const legacyProfile = await db.select(columns).from(guestProfiles).where(and(
-    eq(guestProfiles.accessToken, recoveryCode),
-    isNull(guestProfiles.recoveryCodeHash),
-  )).limit(1);
-  if (!legacyProfile[0]) return null;
-  await db.update(guestProfiles)
-    .set({ recoveryCodeHash: hashRecoveryCode(recoveryCode) })
-    .where(and(eq(guestProfiles.accessToken, recoveryCode), isNull(guestProfiles.recoveryCodeHash)));
-  return { ...legacyProfile[0], recoveryCode };
-}
-
-export async function getFaceHotGuestProfileById(accessToken: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const result = await db.select({
-    accessToken: guestProfiles.accessToken,
-    profileName: guestProfiles.profileName,
-    avatarUrl: guestProfiles.avatarUrl,
-    location: guestProfiles.location,
-    countryCode: guestProfiles.countryCode,
-  }).from(guestProfiles).where(eq(guestProfiles.accessToken, accessToken)).limit(1);
+  const result = await db.select().from(guestProfiles).where(eq(guestProfiles.accessToken, accessToken)).limit(1);
   return result[0] ?? null;
 }
 
-export async function verifyFaceHotGuestProfile(accessToken: string, recoveryCode: string) {
+export async function saveFaceHotGuestProfile(accessToken: string, profileName: string, avatarUrl?: string) {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
-  const result = await db.select({
-    accessToken: guestProfiles.accessToken,
-    profileName: guestProfiles.profileName,
-    avatarUrl: guestProfiles.avatarUrl,
-    location: guestProfiles.location,
-    countryCode: guestProfiles.countryCode,
-  }).from(guestProfiles).where(and(
-    eq(guestProfiles.accessToken, accessToken),
-    or(
-      eq(guestProfiles.recoveryCodeHash, hashRecoveryCode(recoveryCode)),
-      and(eq(guestProfiles.accessToken, recoveryCode), isNull(guestProfiles.recoveryCodeHash)),
-    ),
-  )).limit(1);
-  return result[0] ?? null;
-}
-
-export async function saveFaceHotGuestProfile(accessToken: string, recoveryCode: string, profileName: string, avatarUrl?: string, location?: string, countryCode?: string | null) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const profile = await verifyFaceHotGuestProfile(accessToken, recoveryCode);
-  if (!profile) throw new Error("Guest profile recovery code is invalid");
-  const values = {
-    profileName: profileName.trim().slice(0, 120),
-    avatarUrl: avatarUrl ?? null,
-    location: location?.trim().slice(0, 120) || null,
-    countryCode: countryCode ?? profile.countryCode,
-  };
-  await db.update(guestProfiles).set(values).where(eq(guestProfiles.accessToken, accessToken));
-  return { accessToken, ...values };
+  const existing = await getFaceHotGuestProfile(accessToken);
+  const values = { accessToken, profileName: profileName.trim().slice(0, 120), avatarUrl: avatarUrl ?? null };
+  if (existing) await db.update(guestProfiles).set(values).where(eq(guestProfiles.accessToken, accessToken));
+  else await db.insert(guestProfiles).values(values);
+  return values;
 }
 
 export async function getUserByOpenId(openId: string) {
@@ -198,19 +119,14 @@ export async function listFaceHotPosts() {
   const db = await getDb();
   if (!db) throw new Error("Database is not available");
 
-  const [postRows, commentRows, likeRows, guestRows] = await Promise.all([
+  const [postRows, commentRows, likeRows] = await Promise.all([
     db.select().from(posts).orderBy(desc(posts.createdAt)),
     db.select().from(comments).orderBy(comments.createdAt),
     db.select().from(postLikes),
-    db.select({ accessToken: guestProfiles.accessToken, location: guestProfiles.location, countryCode: guestProfiles.countryCode }).from(guestProfiles),
   ]);
 
-  const guestProfilesById = new Map(guestRows.map(profile => [profile.accessToken, profile]));
   return postRows.map(post => ({
     ...post,
-    authorLocation: guestProfilesById.has(post.authorKey)
-      ? [guestProfilesById.get(post.authorKey)?.location, guestProfilesById.get(post.authorKey)?.countryCode].filter(Boolean).join(", ")
-      : null,
     likes: likeRows.filter(like => like.postId === post.id).map(like => like.authorKey),
     comments: commentRows
       .filter(comment => comment.postId === post.id)
@@ -242,24 +158,7 @@ export async function getFaceHotProfile(openId: string) {
     avatarUrl: users.avatarUrl,
     email: users.email,
   }).from(users).where(eq(users.openId, openId)).limit(1);
-  if (profile.length === 0) {
-    const guestProfile = await getFaceHotGuestProfileById(openId);
-    if (!guestProfile) return null;
-    const profilePosts = (await listFaceHotPosts()).filter(post => post.authorKey === openId);
-    return {
-      user: {
-        openId: guestProfile.accessToken,
-        name: guestProfile.profileName,
-        profileName: guestProfile.profileName,
-        avatarUrl: guestProfile.avatarUrl,
-        location: guestProfile.location,
-        countryCode: guestProfile.countryCode,
-        email: null,
-        isGuest: true,
-      },
-      posts: profilePosts,
-    };
-  }
+  if (profile.length === 0) return null;
   const profilePosts = (await listFaceHotPosts()).filter(post => post.authorKey === openId);
   return { user: profile[0], posts: profilePosts };
 }
@@ -277,22 +176,14 @@ export async function recordFaceHotView(postId: string, viewerKey: string, viewe
     .where(and(eq(postViews.postId, postId), eq(postViews.viewerKey, viewerKey))).limit(1);
   if (existing.length > 0) return false;
   const viewer = viewerOpenId
-    ? {
-        ...(await db.select({ name: users.name, profileName: users.profileName, avatarUrl: users.avatarUrl })
-          .from(users).where(eq(users.openId, viewerOpenId)).limit(1))[0],
-        location: null,
-        countryCode: null,
-      }
-    : await getFaceHotGuestProfileById(viewerKey);
+    ? (await db.select({ name: users.name, profileName: users.profileName, avatarUrl: users.avatarUrl }).from(users).where(eq(users.openId, viewerOpenId)).limit(1))[0]
+    : undefined;
   await db.insert(postViews).values({
     postId,
     viewerKey,
     viewerOpenId: viewerOpenId ?? null,
-    viewerName: viewer?.profileName ?? (viewer && "name" in viewer ? viewer.name : null) ?? null,
+    viewerName: viewer?.profileName ?? viewer?.name ?? null,
     viewerAvatarUrl: viewer?.avatarUrl ?? null,
-    viewerLocation: !viewerOpenId && viewer
-      ? [viewer.location, viewer.countryCode].filter(Boolean).join(", ") || null
-      : null,
   });
   await db.update(posts).set({ viewCount: sql`${posts.viewCount} + 1` }).where(eq(posts.id, postId));
   return true;
@@ -306,7 +197,6 @@ export async function listFaceHotViewers(postId: string) {
     viewerOpenId: postViews.viewerOpenId,
     viewerName: postViews.viewerName,
     viewerAvatarUrl: postViews.viewerAvatarUrl,
-    viewerLocation: postViews.viewerLocation,
     createdAt: postViews.createdAt,
   }).from(postViews)
     .where(eq(postViews.postId, postId))
@@ -318,13 +208,6 @@ export async function createFaceHotPost(post: InsertPost) {
   if (!db) throw new Error("Database is not available");
   await db.insert(posts).values(post);
   return post;
-}
-
-export async function recordFaceHotVideoPlay(postId: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  await db.update(posts).set({ playCount: sql`${posts.playCount} + 1` })
-    .where(and(eq(posts.id, postId), eq(posts.mediaType, "video")));
 }
 
 export async function updateFaceHotPost(postId: string, authorKey: string, text: string) {
@@ -340,7 +223,6 @@ export async function deleteFaceHotPost(postId: string, authorKey: string) {
   if (ownedPost.length === 0) return;
   await db.delete(comments).where(eq(comments.postId, postId));
   await db.delete(postLikes).where(eq(postLikes.postId, postId));
-  await db.delete(postViews).where(eq(postViews.postId, postId));
   await db.delete(posts).where(and(eq(posts.id, postId), eq(posts.authorKey, authorKey)));
 }
 
@@ -363,25 +245,6 @@ export async function toggleFaceHotLike(postId: string, authorKey: string) {
   }
   await db.insert(postLikes).values({ postId, authorKey });
   return true;
-}
-
-export async function listFaceHotUsers(currentOpenId: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  return db.select({
-    openId: users.openId,
-    name: users.name,
-    profileName: users.profileName,
-    avatarUrl: users.avatarUrl,
-    email: users.email,
-  }).from(users).where(ne(users.openId, currentOpenId)).orderBy(asc(users.profileName), asc(users.name));
-}
-
-export async function getFaceHotPostOwner(postId: string) {
-  const db = await getDb();
-  if (!db) throw new Error("Database is not available");
-  const result = await db.select({ authorKey: posts.authorKey }).from(posts).where(eq(posts.id, postId)).limit(1);
-  return result[0]?.authorKey ?? null;
 }
 
 export async function searchFaceHotUsers(currentOpenId: string, query: string) {

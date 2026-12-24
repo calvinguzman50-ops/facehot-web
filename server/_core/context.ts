@@ -6,7 +6,6 @@ export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
   user: User | null;
-  countryCode: string | null;
 };
 
 export async function createContext(
@@ -25,8 +24,5 @@ export async function createContext(
     req: opts.req,
     res: opts.res,
     user,
-    countryCode: [opts.req.headers["cf-ipcountry"], opts.req.headers["x-vercel-ip-country"]]
-      .find((value): value is string => typeof value === "string" && /^[A-Za-z]{2}$/.test(value) && value.toUpperCase() !== "XX")
-      ?.toUpperCase() ?? null,
   };
 }

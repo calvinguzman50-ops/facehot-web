@@ -43,20 +43,6 @@
       "when": 1797823421656,
       "tag": "0005_lyrical_norman_osborn",
       "breakpoints": true
-    },
-    {
-      "idx": 6,
-      "version": "5",
-      "when": 1798072065380,
-      "tag": "0006_reliable_guest_recovery",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "5",
-      "when": 1798073113282,
-      "tag": "0007_viewer_privacy_location_video_plays",
-      "breakpoints": true
     }
   ]
 }
