@@ -1,0 +1,2 @@
+ALTER TABLE `facehot_guest_profiles` ADD `recoveryCodeHash` varchar(64);--> statement-breakpoint
+ALTER TABLE `facehot_guest_profiles` ADD CONSTRAINT `facehot_guest_profiles_recoveryCodeHash_unique` UNIQUE(`recoveryCodeHash`);
