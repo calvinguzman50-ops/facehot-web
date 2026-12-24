@@ -29,8 +29,11 @@ export type InsertUser = typeof users.$inferInsert;
 
 export const guestProfiles = mysqlTable("facehot_guest_profiles", {
   accessToken: varchar("accessToken", { length: 128 }).primaryKey(),
+  recoveryCodeHash: varchar("recoveryCodeHash", { length: 64 }).unique(),
   profileName: varchar("profileName", { length: 120 }).notNull(),
   avatarUrl: mediumtext("avatarUrl"),
+  location: varchar("location", { length: 120 }),
+  countryCode: varchar("countryCode", { length: 2 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -43,6 +46,7 @@ export const posts = mysqlTable("facehot_posts", {
   mediaType: mysqlEnum("mediaType", ["image", "video"]),
   mediaUrl: mediumtext("mediaUrl"),
   viewCount: int("viewCount").default(0).notNull(),
+  playCount: int("playCount").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -76,6 +80,7 @@ export const postViews = mysqlTable("facehot_post_views", {
   viewerOpenId: varchar("viewerOpenId", { length: 64 }),
   viewerName: varchar("viewerName", { length: 120 }),
   viewerAvatarUrl: mediumtext("viewerAvatarUrl"),
+  viewerLocation: varchar("viewerLocation", { length: 160 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, table => ({
   postViewerUnique: unique("facehot_post_views_post_viewer_unique").on(table.postId, table.viewerKey),
